@@ -1,9 +1,12 @@
 # MeteoPel - Previsão Meteorológica para Pelotas, RS
 
-Este projeto contém dois componentes principais:
+Este projeto contém os seguintes componentes:
 
 1. **Script Python** (`get_meteo_data.py`) - Coleta dados meteorológicos da API Open-Meteo e gera um CSV
 2. **Programa C** (`minha_previsao.c`) - Implementa um modelo Random Forest com OpenMP para prever chuva
+3. **Programa CUDA** (`minha_previsao.cu`) - Mesma inferência executada na GPU
+4. **Script Python** (`escalar_dados.py`) - Replica as amostras do CSV para testes de escalabilidade
+5. **Notebook** (`colab_cuda.ipynb`) - Executa tudo no Google Colab, incluindo a comparação de desempenho
 
 ---
 
@@ -106,6 +109,83 @@ Hora [1] -> Estimativa:  XX.XX mm/h | Status: Tempo Seco / Estável
 
 ---
 
+## 3. Programa CUDA: `minha_previsao.cu`
+
+### Descrição
+Reimplementa em CUDA a etapa de inferência do `minha_previsao.c`. A leitura do CSV, o cálculo das faixas, a construção da floresta (mesma seed, `srand(42)`) e a impressão dos resultados continuam na CPU. A inferência é feita pelo kernel `predict_random_forest_kernel`, em que **cada thread CUDA processa uma amostra** (equivale a uma iteração do `#pragma omp parallel for` da versão OpenMP):
+
+```c
+int i = threadIdx.x + blockIdx.x * blockDim.x;
+if (i < num_samples) { /* percorre as 100 árvores para a amostra i */ }
+```
+
+- **Lançamento:** 256 threads por bloco e `(num_samples + 255) / 256` blocos.
+- **Transferências:** amostras (`features`) e floresta (`RandomForest`) da CPU para a GPU; previsões (`predictions`) da GPU para a CPU.
+- **Tempos:** medidos com `cudaEvent`, separando o tempo do kernel e o tempo total (cópias + kernel + cópia de volta).
+- **Erros:** todas as chamadas CUDA passam pela macro `CUDA_CHECK`. Se não houver GPU disponível, por exemplo, o programa informa o erro e encerra, em vez de imprimir previsões inválidas.
+
+As previsões são idênticas às da versão OpenMP.
+
+### Dependências
+| Requisito | Descrição |
+|-----------|-----------|
+| GPU NVIDIA | Com suporte a CUDA |
+| CUDA Toolkit | Compilador `nvcc` |
+
+### Compilação
+```bash
+nvcc -O3 -arch=native -o meteo_cuda minha_previsao.cu
+```
+
+> `-arch=native` gera código para a GPU presente na máquina. Em versões antigas do CUDA, use a arquitetura da GPU (ex.: `-arch=sm_75` para a Tesla T4 do Colab).
+
+### Execução
+```bash
+./meteo_cuda                  # usa dados_pelotas.csv
+./meteo_cuda outro_arquivo.csv
+```
+
+**Saída esperada:**
+```
+=== RANDOM FOREST - INFERENCIA CUDA ===
+
+Arquivo: dados_pelotas.csv
+Amostras carregadas: N
+...
+Blocos: X | Threads por bloco: 256 | Threads totais: Y
+Tempo do kernel: 0.000XXX segundos
+Tempo total (H2D + kernel + D2H): 0.000XXX segundos
+
+--- PREVISÃO DE CHUVA PARA A PRÓXIMA HORA (PELOTAS) ---
+Hora [0] -> Estimativa:  XX.XX mm/h | Status: ...
+```
+
+---
+
+## 4. Teste de escalabilidade: `escalar_dados.py`
+
+O `dados_pelotas.csv` tem poucas centenas de amostras. Com tão pouco trabalho, os tempos das duas versões ficam abaixo de 1 ms e são dominados por custos fixos (criação de threads, lançamento do kernel, transferências), o que não permite avaliar bem o paralelismo.
+
+O script replica as amostras N vezes, mantendo o cabeçalho. Como os valores são os mesmos, a floresta gerada e as previsões de cada amostra não mudam; muda apenas a quantidade de trabalho.
+
+```bash
+python escalar_dados.py dados_pelotas.csv 1000 dados_x1000.csv
+./meteo_omp dados_x1000.csv
+./meteo_cuda dados_x1000.csv
+```
+
+---
+
+## 5. Execução no Google Colab: `colab_cuda.ipynb`
+
+O notebook executa todo o fluxo em uma GPU do Colab: clona o repositório, gera os dados, compila as duas versões, executa e faz o teste de escalabilidade (fatores 1 a 10.000, mediana de 3 execuções), exibindo uma tabela com os tempos e o *speedup*.
+
+1. Abra o notebook no Colab (**Arquivo → Abrir notebook → GitHub**).
+2. Selecione **Ambiente de execução → Alterar o tipo de ambiente de execução → T4 GPU**.
+3. Ajuste `REPO_URL` na célula de clonagem e execute todas as células.
+
+---
+
 ## Fluxo Completo
 
 ```bash
@@ -117,6 +197,10 @@ gcc -O3 -fopenmp -o minha_previsao minha_previsao.c -lm
 
 # 3. Executar a previsão
 ./minha_previsao
+
+# 4. (Opcional) Versão CUDA
+nvcc -O3 -arch=native -o meteo_cuda minha_previsao.cu
+./meteo_cuda
 ```
 
 ---
@@ -150,6 +234,7 @@ Linhas com dados inválidos são ignoradas.
 
 - **Python 3.7+** com `pip`
 - **Compilador C** com suporte a OpenMP (GCC 4.2+, Clang 3.7+)
+- **Para a versão CUDA:** GPU NVIDIA e CUDA Toolkit (`nvcc`), ou o Google Colab com GPU
 - Conexão com internet (para acessar a API Open-Meteo)
 
 ---
