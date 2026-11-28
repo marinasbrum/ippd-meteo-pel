@@ -174,6 +174,26 @@ python escalar_dados.py dados_pelotas.csv 1000 dados_x1000.csv
 ./meteo_cuda dados_x1000.csv
 ```
 
+### Resultados no Google Colab
+
+GPU Tesla T4; versão OpenMP com 2 threads (CPU do Colab); mediana de 3 execuções por tamanho. O *speedup* é o tempo OpenMP dividido pelo tempo CUDA.
+
+| Amostras | OpenMP (ms) | CUDA kernel (ms) | CUDA total (ms) | Speedup kernel | Speedup total |
+|---------:|------------:|-----------------:|----------------:|---------------:|--------------:|
+| 357 | 0,465 | 0,254 | 0,326 | 1,83 | 1,43 |
+| 3.570 | 9,590 | 0,215 | 0,311 | 44,60 | 30,84 |
+| 35.700 | 73,221 | 0,275 | 0,721 | 266,26 | 101,55 |
+| 357.000 | 385,285 | 1,513 | 4,369 | 254,65 | 88,19 |
+| 3.570.000 | 3.792,471 | 13,478 | 39,016 | 281,38 | 97,20 |
+
+*CUDA total* inclui a cópia dos dados para a GPU, o kernel e a cópia das previsões de volta.
+
+- Com as 357 amostras originais, o ganho é pequeno (1,4x considerando as transferências): os tempos são dominados por custos fixos.
+- O tempo do kernel praticamente não muda até cerca de 36 mil amostras (0,2 a 0,3 ms), pois a GPU ainda não está ocupada; a partir daí cresce de forma aproximadamente linear com o número de amostras.
+- A partir de 35.700 amostras, o speedup do kernel se estabiliza entre cerca de 255x e 280x.
+- Para entradas grandes, as transferências passam a ocupar cerca de 2/3 do tempo total na GPU, o que limita o speedup total a cerca de 90x a 100x.
+- A comparação é feita com a CPU do Colab, que tem apenas 2 threads; com uma CPU de mais núcleos, o speedup seria menor.
+
 ---
 
 ## 5. Execução no Google Colab: `colab_cuda.ipynb`
